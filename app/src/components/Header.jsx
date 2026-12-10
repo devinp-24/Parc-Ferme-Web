@@ -1,4 +1,4 @@
-import { useCanEdit } from '../lib/owner.js';
+import { useCanEdit } from '../lib/edit.js';
 import { forwardRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { REGISTERS } from '@shared';

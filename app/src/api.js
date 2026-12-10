@@ -1,52 +1,52 @@
-// The one place the frontend talks to the server. Relative URLs: Vite proxies
-// /api in development, and in production the server serves this app itself.
-import { ownerToken } from './lib/owner.js';
+// The one place the frontend gets its data. There is no server: the
+// catalogue, dealership history and photos are static files written by the
+// daily build (scripts/build-data.mjs), and your garage lives in this browser
+// (lib/garage.js).
 
-// Every request carries the owner token when there is one. Reads never need
-// it; writes do once the server has ADMIN_TOKEN set.
-const withAuth = (headers = {}) => {
-  const token = ownerToken();
-  return token ? { ...headers, Authorization: `Bearer ${token}` } : headers;
-};
-
-async function json(res) {
-  let body = {};
-  try {
-    body = await res.json();
-  } catch {
-    // empty or non-JSON body
-  }
+async function getJson(url, { fresh = false } = {}) {
+  const res = await fetch(url, fresh ? { cache: 'no-cache' } : undefined);
   if (!res.ok) {
-    const error = new Error(body.error || `HTTP ${res.status}`);
+    const error = new Error(`HTTP ${res.status} for ${url}`);
     error.status = res.status;
-    error.body = body;
     throw error;
   }
-  return body;
+  return res.json();
 }
 
-const send = (method, url, data) =>
-  fetch(url, {
-    method,
-    headers: withAuth({ 'Content-Type': 'application/json' }),
-    body: data === undefined ? undefined : JSON.stringify(data),
-  }).then(json);
+let historyPromise = null;
 
 export const api = {
-  auth: () => fetch('/api/auth', { headers: withAuth() }).then(json),
-  catalogue: () => fetch('/api/catalogue').then(json),
-  garage: () => fetch('/api/garage').then(json),
-  history: (id) => fetch(`/api/history/${id}`).then(json),
-  patchCar: (id, patch) => send('PATCH', `/api/garage/cars/${id}`, patch),
-  bulk: (ids, patch) => send('POST', '/api/garage/bulk', { ids, patch }),
-  setWallet: (wallet) => send('PUT', '/api/garage/wallet', { wallet }),
-  importGarage: (data) => send('POST', '/api/garage/import', data),
-  sync: (options = {}) => send('POST', '/api/sync', options),
-  syncStatus: () => fetch('/api/sync/status').then(json),
+  /** The whole catalogue. `fresh` revalidates with the host (ETag), so it is cheap. */
+  catalogue: (options) => getJson('/data/catalogue.json', options),
+
+  /** When the published catalogue was built; polled to notice the daily update. */
+  build: () => getJson('/data/build.json', { fresh: true }),
+
+  /** One car's dealership stints since 2022. The file is read once per visit. */
+  async history(id) {
+    historyPromise ||= getJson('/data/history.json').catch((error) => {
+      historyPromise = null;
+      throw error;
+    });
+    const all = await historyPromise;
+    const stints = all[Number(id)] || [];
+    return {
+      id: Number(id),
+      stints: stints.map(([dealer, from, to, cr, state, continues]) => ({ dealer, from, to, cr, state, continues: Boolean(continues) })),
+    };
+  },
+
+  /** Forget the cached history, after a newer build has been picked up. */
+  resetHistory() {
+    historyPromise = null;
+  },
 };
 
-export const photoUrl = (id, shot = '2_01', width = 800) => `/api/images/car/${id}/${shot}?w=${width}`;
-// v=2: logos are now redrawn as light monochrome on the server; the version
-// keeps browsers from showing the month-cached originals.
-export const logoUrl = (makerId) => `/api/images/logo/${makerId}?v=2`;
-export const EXPORT_URL = '/api/garage/export';
+// Photos and logos were resized by the build and are served as plain files.
+export const photoUrl = (id, shot = '2_01', width = 800) => `/img/w${width}/car${id}_${shot}.webp`;
+export const logoUrl = (makerId) => `/img/logos-mono/tnr${makerId}.png`;
+
+// Optional links, set at build time (see README): the Ko-fi page, and a share
+// link to an example garage for first-time visitors.
+export const KOFI_URL = import.meta.env.VITE_KOFI_URL || '';
+export const EXAMPLE_GARAGE_URL = import.meta.env.VITE_EXAMPLE_GARAGE_URL || '';

@@ -1,4 +1,4 @@
-import { useCanEdit } from '../lib/owner.js';
+import { useCanEdit } from '../lib/edit.js';
 import { useEffect, useRef, useState } from 'react';
 import { DEALERS, formatCompact, formatCredits } from '@shared';
 

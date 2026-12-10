@@ -15,7 +15,7 @@ import {
   summarise,
   todayUtc,
 } from '@shared';
-import { api, EXPORT_URL } from './api.js';
+import { api, EXAMPLE_GARAGE_URL, KOFI_URL } from './api.js';
 import Header from './components/Header.jsx';
 import Hero from './components/Hero.jsx';
 import Controls from './components/Controls.jsx';
@@ -23,49 +23,34 @@ import GroupSection from './components/GroupSection.jsx';
 import DetailPanel from './components/DetailPanel.jsx';
 import RollCall from './components/RollCall.jsx';
 import Ledger from './components/Ledger.jsx';
-import { FirstRun, Toast } from './components/Feedback.jsx';
+import { Toast } from './components/Feedback.jsx';
 import { EMPTY_FILTERS, countFilters, useRotationCountdown } from './lib/view.js';
-import { OwnerContext, setOwnerToken } from './lib/owner.js';
+import { EditContext } from './lib/edit.js';
+import { GARAGE_KEY, downloadGarage, garageStore } from './lib/garage.js';
+import { clearShareFromUrl, decodeGarage, shareUrl, sharedGarage } from './lib/share.js';
 
-function OwnerBar({ canEdit, authRequired, onSignIn, onSignOut }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
-  // A server without ADMIN_TOKEN (local use) lets everyone edit: nothing to show.
-  if (!authRequired) return null;
-  const submit = async (e) => {
-    e.preventDefault();
-    if (await onSignIn(draft.trim())) {
-      setOpen(false);
-      setDraft('');
-      setError('');
-    } else {
-      setError('That token was not accepted.');
-    }
-  };
-  if (canEdit) {
-    return (
-      <p className="owner-bar">
-        Signed in as owner. Changes save to the live garage.{' '}
-        <button type="button" className="link quiet" onClick={onSignOut}>Sign out</button>
-      </p>
-    );
-  }
-  if (open) {
-    return (
-      <form className="owner-bar" onSubmit={submit}>
-        <input type="password" autoFocus placeholder="Owner token" aria-label="Owner token" value={draft} onChange={(e) => setDraft(e.target.value)} />
-        <button type="submit" className="link quiet">Sign in</button>{' '}
-        <button type="button" className="link quiet" onClick={() => setOpen(false)}>Cancel</button>
-        {error && <span className="owner-error"> {error}</span>}
-      </form>
-    );
-  }
+const STORAGE_WARNING =
+  'This browser is not letting the page save (private browsing, or storage is full), so changes last only until you close the tab. Export your garage to keep it.';
+
+/** Shown instead of your own garage while a share link is open. */
+function ShareBar({ shared, total, onSave, onLeave }) {
   return (
-    <p className="owner-bar">
-      A read-only view of Devin's garage.{' '}
-      <button type="button" className="link quiet" onClick={() => setOpen(true)}>Owner sign-in</button>
-    </p>
+    <section className="share-bar" aria-label="Shared garage">
+      <p>
+        A shared garage: {plural(shared.owned.length, 'car')} of {total}. It is read-only, and your own garage is untouched.
+        {!shared.exact && (
+          <span className="is-dim"> The car list has changed since this link was made, so a few cars may be wrong.</span>
+        )}
+      </p>
+      <div className="share-bar-actions">
+        <button type="button" className="link" onClick={onSave}>
+          Make this my garage
+        </button>
+        <button type="button" className="link" onClick={onLeave}>
+          Back to my garage
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -95,18 +80,6 @@ function prepareCatalogue(cat) {
   return { ...cat, cars: cat.cars.map((c) => ({ ...c, makerLogo: withLogo.has(c.makerId) })) };
 }
 
-/** Same rule as the server, applied instantly so the grid never waits. */
-function applyLocal(record, patch, now) {
-  const base = { owned: false, shortlist: false, notes: '', priceOverride: null, ...record };
-  const next = { ...base, ...patch };
-  if (patch.owned === true && !base.owned) {
-    next.ownedAt = now;
-    if (!('shortlist' in patch)) next.shortlist = false;
-  }
-  if (patch.owned === false) delete next.ownedAt;
-  return next;
-}
-
 /** Today's stock: Legend Cars first, then Used Cars. Cars you need lead each list. */
 function groupDealers(list) {
   return ['legend', 'used']
@@ -134,10 +107,10 @@ function describeScope(register, filters, query) {
 export default function App() {
   const prefs = useRef(loadPrefs()).current;
   const [catalogue, setCatalogue] = useState(null);
-  const [garage, setGarage] = useState({ wallet: null, cars: {} });
+  const [ownGarage, setOwnGarage] = useState(() => garageStore.get());
+  // { owned: [ids], exact } while a share link is open, else null.
+  const [shared, setShared] = useState(null);
   const [loadState, setLoadState] = useState('loading');
-  const [loadError, setLoadError] = useState('');
-  const [firstSyncStep, setFirstSyncStep] = useState(null);
 
   const [register, setRegister] = useState(prefs.register || null);
   const [query, setQuery] = useState('');
@@ -149,32 +122,11 @@ export default function App() {
   const [rollCall, setRollCall] = useState(false);
   const [toast, setToast] = useState(null);
   const [saveError, setSaveError] = useState('');
-  const [sync, setSync] = useState({ running: false, step: null });
-  const [canEdit, setCanEdit] = useState(false);
-  const [authRequired, setAuthRequired] = useState(false);
-
-  const checkAuth = useCallback(async () => {
-    try {
-      const a = await api.auth();
-      setCanEdit(Boolean(a.canEdit));
-      setAuthRequired(Boolean(a.authRequired));
-      return Boolean(a.canEdit);
-    } catch {
-      setCanEdit(false);
-      return false;
-    }
-  }, []);
-  useEffect(() => { checkAuth(); }, [checkAuth]);
-  const signIn = async (token) => {
-    setOwnerToken(token);
-    const ok = await checkAuth();
-    if (!ok) setOwnerToken('');
-    return ok;
-  };
-  const signOut = () => {
-    setOwnerToken('');
-    checkAuth();
-  };
+  const [checking, setChecking] = useState(false);
+  const canEdit = !shared;
+  const garage = useMemo(() => (shared ? sharedGarage(shared.owned) : ownGarage), [shared, ownGarage]);
+  const carIds = useMemo(() => new Set(catalogue ? catalogue.cars.map((c) => c.id) : []), [catalogue]);
+  const isKnownCar = useCallback((id) => carIds.has(id), [carIds]);
 
   const toastTimer = useRef(null);
   const searchRef = useRef(null);
@@ -189,23 +141,17 @@ export default function App() {
   // -------------------------------------------------------------------------
   const loadAll = useCallback(async () => {
     try {
-      const [cat, gar] = await Promise.all([api.catalogue(), api.garage()]);
+      const cat = await api.catalogue();
+      const link = decodeGarage(cat.cars);
+      const own = garageStore.get();
       setCatalogue(prepareCatalogue(cat));
-      setGarage(gar);
-      setRegister((r) => r || (Object.values(gar.cars || {}).some((c) => c.owned) ? 'missing' : 'all'));
+      setShared(link);
+      setOwnGarage(own);
+      const hasCars = link ? link.owned.length > 0 : Object.values(own.cars).some((c) => c.owned);
+      setRegister((r) => (link ? 'garage' : r || (hasCars ? 'missing' : 'all')));
       setLoadState('ready');
-    } catch (error) {
-      if (error.status === 503) {
-        setLoadState('first-sync');
-        setFirstSyncStep(error.body?.step || null);
-      } else {
-        setLoadState('error');
-        setLoadError(
-          error.status
-            ? `The server answered ${error.status}: ${error.message}`
-            : 'The Parc Fermé server is not running. Start it with npm run dev, then reload this page.'
-        );
-      }
+    } catch {
+      setLoadState('error');
     }
   }, []);
 
@@ -213,21 +159,27 @@ export default function App() {
     loadAll();
   }, [loadAll]);
 
-  // While the very first catalogue is being built, follow its progress.
+  // Pasting another share link into the address bar, or clearing one.
   useEffect(() => {
-    if (loadState !== 'first-sync') return undefined;
-    const id = setInterval(async () => {
-      try {
-        const s = await api.syncStatus();
-        if (s.generatedAt) loadAll();
-        else if (s.lastError && !s.running) setLoadError(`The first sync failed: ${s.lastError.message}`);
-        else setFirstSyncStep(s.step);
-      } catch {
-        // server restarting; keep polling
-      }
-    }, 1200);
-    return () => clearInterval(id);
-  }, [loadState, loadAll]);
+    const onHash = () => {
+      if (!catalogue) return;
+      const link = decodeGarage(catalogue.cars);
+      setShared(link);
+      if (link) setRegister('garage');
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [catalogue]);
+
+  // The same garage open in two tabs stays in step.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === GARAGE_KEY) setOwnGarage(garageStore.get());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const showToast = useCallback((message, undo = null) => {
     setToast({ id: Date.now(), message, undo });
@@ -236,24 +188,42 @@ export default function App() {
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  // The server re-syncs on its own every hour once the dealerships rotate.
-  // Pick that up without a reload.
-  useEffect(() => {
-    if (loadState !== 'ready') return undefined;
-    const id = setInterval(async () => {
+  // The site is rebuilt shortly after the dealerships rotate at 00:00 UTC.
+  // Look for a newer build now and then, and when the tab comes back into view.
+  const checkForUpdate = useCallback(
+    async ({ announce = false } = {}) => {
+      if (!catalogue) return;
       try {
-        const s = await api.syncStatus();
-        if (s.generatedAt && catalogue && s.generatedAt !== catalogue.generatedAt && !s.running) {
-          const cat = await api.catalogue();
+        const build = await api.build();
+        if (build.generatedAt && build.generatedAt !== catalogue.generatedAt) {
+          const cat = await api.catalogue({ fresh: true });
+          api.resetHistory();
           setCatalogue(prepareCatalogue(cat));
           showToast(`New dealership stock for ${formatLongDay(cat.dealershipDate)}`);
+        } else if (announce) {
+          showToast(
+            catalogue.dealershipDate >= todayUtc()
+              ? `This is the latest stock, for ${formatLongDay(catalogue.dealershipDate)}`
+              : 'Today’s stock is not out yet. The site updates shortly after midnight UTC.'
+          );
         }
       } catch {
-        // offline for a moment; try again next tick
+        if (announce) showToast('Could not check for new stock. Are you online?');
       }
-    }, 5 * 60_000);
-    return () => clearInterval(id);
-  }, [loadState, catalogue, showToast]);
+    },
+    [catalogue, showToast]
+  );
+
+  useEffect(() => {
+    if (loadState !== 'ready') return undefined;
+    const id = setInterval(() => checkForUpdate(), 10 * 60_000);
+    const onVisible = () => document.visibilityState === 'visible' && checkForUpdate();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loadState, checkForUpdate]);
 
   useEffect(() => {
     if (register) savePrefs({ register, groupBy, sort, filters });
@@ -310,33 +280,20 @@ export default function App() {
   const detailIndex = detail ? flat.findIndex((e) => e.id === detail.id) : -1;
 
   // -------------------------------------------------------------------------
-  // Writes: optimistic, then confirmed. If the server refuses, the garage is
-  // re-read from it rather than guessed back, so what you see is what is saved.
+  // Writes go straight to this browser's storage; there is nothing to wait for.
   // -------------------------------------------------------------------------
   const patchCars = useCallback(
     (ids, patch, { message, undo, quiet } = {}) => {
-      const now = new Date().toISOString();
-      setGarage((g) => {
-        const cars = { ...g.cars };
-        for (const id of ids) cars[id] = applyLocal(cars[id], patch, now);
-        return { ...g, cars };
-      });
-      const request = ids.length === 1 ? api.patchCar(ids[0], patch) : api.bulk(ids, patch);
-      request
-        .then(() => {
-          setSaveError('');
-          if (message && !quiet) showToast(message, undo);
-        })
-        .catch(async (error) => {
-          setSaveError(`That change was not saved (${error.message}). The garage below is what the server has.`);
-          try {
-            setGarage(await api.garage());
-          } catch {
-            setSaveError('That change was not saved, and the server cannot be reached. Is it still running?');
-          }
-        });
+      if (shared) return;
+      try {
+        setOwnGarage(garageStore.patch(ids, patch, isKnownCar));
+        setSaveError(garageStore.persistent ? '' : STORAGE_WARNING);
+        if (message && !quiet) showToast(message, undo);
+      } catch (error) {
+        setSaveError(`That change was not saved (${error.message}).`);
+      }
     },
-    [showToast]
+    [shared, isKnownCar, showToast]
   );
 
   const onPatch = useCallback(
@@ -368,43 +325,56 @@ export default function App() {
   const toggleOwned = useCallback((entry) => onPatch(entry, { owned: !entry.owned }), [onPatch]);
   const toggleShortlist = useCallback((entry) => onPatch(entry, { shortlist: !entry.shortlist }), [onPatch]);
 
-  const setWallet = useCallback((wallet) => {
-    setGarage((g) => ({ ...g, wallet }));
-    api.setWallet(wallet).catch((error) => setSaveError(`Your credits were not saved (${error.message}).`));
-  }, []);
-
-  const runSync = useCallback(
-    async (full = false) => {
-      setSync({ running: true, step: 'Checking for updates' });
-      const poll = setInterval(async () => {
-        try {
-          const s = await api.syncStatus();
-          if (s.step) setSync((x) => ({ ...x, step: s.step.replace(/…$/, '') }));
-        } catch {
-          // ignore
-        }
-      }, 700);
+  const setWallet = useCallback(
+    (wallet) => {
+      if (shared) return;
       try {
-        const result = await api.sync({ full, force: full });
-        if (result.changed) {
-          setCatalogue(prepareCatalogue(await api.catalogue()));
-          showToast(
-            result.newCars?.length
-              ? `${plural(result.newCars.length, 'new car')} added to the game`
-              : `Updated. Dealership stock is for ${formatLongDay(result.dealershipDate)}`
-          );
-        } else {
-          showToast(`Already up to date. Dealership stock is for ${formatLongDay(result.dealershipDate)}`);
-        }
+        setOwnGarage(garageStore.setWallet(wallet));
+        setSaveError(garageStore.persistent ? '' : STORAGE_WARNING);
       } catch (error) {
-        showToast(`Could not check for updates: ${error.message}`);
-      } finally {
-        clearInterval(poll);
-        setSync({ running: false, step: null });
+        setSaveError(`Your credits were not saved (${error.message}).`);
       }
     },
-    [showToast]
+    [shared]
   );
+
+  const copyShareLink = useCallback(async () => {
+    const url = shareUrl(catalogue.cars, ownGarage);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Share link copied. It shows the cars you own; nothing else.');
+    } catch {
+      // Clipboard refused (an old browser, or no permission): show it instead.
+      // eslint-disable-next-line no-alert
+      window.prompt('Copy your share link:', url);
+    }
+  }, [catalogue, ownGarage, showToast]);
+
+  const leaveShared = useCallback(() => {
+    clearShareFromUrl();
+    setShared(null);
+    setRegister(Object.values(ownGarage.cars).some((c) => c.owned) ? 'missing' : 'all');
+    window.scrollTo({ top: 0 });
+  }, [ownGarage]);
+
+  const adoptShared = useCallback(() => {
+    if (!shared) return;
+    const mine = Object.keys(ownGarage.cars).length;
+    const question = mine
+      ? `Replace your garage with this one (${plural(shared.owned.length, 'car')})? Your own ticks, shortlist, notes and prices would be lost. Export your garage first if you might want it back.`
+      : `Save these ${plural(shared.owned.length, 'car')} as your garage in this browser?`;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(question)) return;
+    try {
+      setOwnGarage(garageStore.replace(sharedGarage(shared.owned), isKnownCar));
+      clearShareFromUrl();
+      setShared(null);
+      setRegister('missing');
+      showToast(`Saved as your garage: ${plural(shared.owned.length, 'car')}`);
+    } catch (error) {
+      setSaveError(`That garage was not saved (${error.message}).`);
+    }
+  }, [shared, ownGarage, isKnownCar, showToast]);
 
   const openDetail = useCallback((entry, el) => {
     const r = el.getBoundingClientRect();
@@ -464,12 +434,12 @@ export default function App() {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      const n = Object.keys(data.cars || {}).length;
+      const n = Object.values(data.cars || {}).filter((c) => c?.owned).length;
       // eslint-disable-next-line no-alert
-      if (!window.confirm(`Replace your garage with this export of ${plural(n, 'car')}? Your current garage is backed up first.`)) return;
-      await api.importGarage(data);
-      setGarage(await api.garage());
-      showToast(`Garage restored with ${plural(n, 'car')}`);
+      if (!window.confirm(`Replace the garage in this browser with this export (${plural(n, 'owned car')})?`)) return;
+      setOwnGarage(garageStore.replace(data, isKnownCar));
+      setSaveError(garageStore.persistent ? '' : STORAGE_WARNING);
+      showToast(`Garage imported: ${plural(n, 'owned car')}`);
     } catch (error) {
       setSaveError(`That file could not be imported (${error.message}).`);
     } finally {
@@ -487,23 +457,10 @@ export default function App() {
       </div>
     );
   }
-  if (loadState === 'first-sync' || (loadState === 'error' && !catalogue && loadError.startsWith('The first sync'))) {
-    return (
-      <FirstRun
-        step={firstSyncStep}
-        error={loadError.startsWith('The first sync') ? loadError : ''}
-        onRetry={() => {
-          setLoadError('');
-          api.sync({ force: true }).catch(() => {});
-          setLoadState('first-sync');
-        }}
-      />
-    );
-  }
   if (loadState === 'error') {
     return (
       <div className="boot is-error" role="alert">
-        <p>{loadError}</p>
+        <p>The car list could not be loaded. Check your connection and try again.</p>
         <button type="button" className="btn btn-primary" onClick={() => { setLoadState('loading'); loadAll(); }}>
           Try again
         </button>
@@ -515,7 +472,7 @@ export default function App() {
   const filtered = countFilters(filters) > 0 || query.trim();
 
   return (
-    <OwnerContext.Provider value={canEdit}>
+    <EditContext.Provider value={canEdit}>
       <Header
         ref={searchRef}
         register={activeRegister}
@@ -527,11 +484,13 @@ export default function App() {
       />
 
       <div className="page">
+        {shared && <ShareBar shared={shared} total={entries.length} onSave={adoptShared} onLeave={leaveShared} />}
         <Hero
           stats={overall}
           entries={entries}
           onShowStock={() => showRegister('dealers')}
           onRollCall={() => setRollCall(true)}
+          exampleUrl={EXAMPLE_GARAGE_URL}
         />
 
         <div ref={gridRef} className="grid-anchor" />
@@ -559,11 +518,18 @@ export default function App() {
           <p className="stock-intro">
             Stock for {formatLongDay(catalogue.dealershipDate)}. Both dealerships change at midnight UTC, in {countdown.long}.
             Cars you need come first.{' '}
-            {canEdit && (
-              <button type="button" className="link" onClick={() => runSync(false)} disabled={sync.running}>
-                {sync.running ? 'Checking' : 'Check for new stock'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="link"
+              disabled={checking}
+              onClick={async () => {
+                setChecking(true);
+                await checkForUpdate({ announce: true });
+                setChecking(false);
+              }}
+            >
+              {checking ? 'Checking' : 'Check for new stock'}
+            </button>
           </p>
         )}
 
@@ -616,26 +582,31 @@ export default function App() {
         </main>
 
         <footer className="page-foot">
-          <div className="foot-actions">
-            <a className="link quiet" href={EXPORT_URL} download>
-              Export your garage
-            </a>
-            {canEdit && (
-              <>
+          {canEdit && (
+            <>
+              <div className="foot-actions">
+                <button type="button" className="link quiet" onClick={copyShareLink}>
+                  Copy a share link
+                </button>
+                <button type="button" className="link quiet" onClick={downloadGarage}>
+                  Export your garage
+                </button>
                 <button type="button" className="link quiet" onClick={() => importRef.current?.click()}>
                   Import a garage
                 </button>
-                <input ref={importRef} type="file" accept="application/json" hidden onChange={(e) => onImport(e.target.files?.[0])} />
-                <button type="button" className="link quiet" onClick={() => runSync(false)} disabled={sync.running}>
-                  {sync.running ? sync.step || 'Checking' : 'Check for updates'}
-                </button>
-                <button type="button" className="link quiet" onClick={() => runSync(true)} disabled={sync.running}>
-                  Re-read every source
-                </button>
-              </>
-            )}
-          </div>
-          <OwnerBar canEdit={canEdit} authRequired={authRequired} onSignIn={signIn} onSignOut={signOut} />
+                <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(e) => onImport(e.target.files?.[0])} />
+                {KOFI_URL && (
+                  <a className="link quiet" href={KOFI_URL} target="_blank" rel="noreferrer noopener">
+                    Buy me a coffee
+                  </a>
+                )}
+              </div>
+              <p className="foot-storage">
+                Your garage is saved in this browser only, with no account. Clearing this site’s data deletes it, so export it
+                now and then. A share link opens your cars on another device, where you can make them that device’s garage.
+              </p>
+            </>
+          )}
           <p>
             The car list, prices and daily dealership history come from{' '}
             <a href="https://github.com/ddm999/gt7info" target="_blank" rel="noreferrer">gt7info</a> (MIT-0). Specs and
@@ -646,7 +617,10 @@ export default function App() {
             catalogue was built on {formatFullDate(catalogue.generatedAt)}, with dealership stock for{' '}
             {formatDay(catalogue.dealershipDate)}.
           </p>
-          <p>A fan-made tracker, not affiliated with Polyphony Digital or Sony Interactive Entertainment.</p>
+          <p>
+            A free, fan-made tracker with no ads, not affiliated with Polyphony Digital or Sony Interactive Entertainment.{' '}
+            <a href="https://github.com/devinp-24/Parc-Ferme-Web" target="_blank" rel="noreferrer noopener">Source on GitHub</a>.
+          </p>
         </footer>
       </div>
 
@@ -698,6 +672,6 @@ export default function App() {
           setToast(null);
         }}
       />
-    </OwnerContext.Provider>
+    </EditContext.Provider>
   );
 }

@@ -1,4 +1,4 @@
-import { useCanEdit } from '../lib/owner.js';
+import { useCanEdit } from '../lib/edit.js';
 import { memo } from 'react';
 import { Check, Plus, Star } from 'lucide-react';
 import { formatCredits, modelName, priceNote, stockLabel } from '@shared';

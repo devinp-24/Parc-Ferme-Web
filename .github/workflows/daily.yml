@@ -1,0 +1,92 @@
+# The whole backend of the public site: once a day, after GT7's dealerships
+# rotate at 00:00 UTC, sync the sources, resize any new photos, build the page
+# and publish it to Cloudflare Pages. Nothing runs between builds.
+#
+# Setup (once): see "Deploy" in README.md. Needs two repository secrets,
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and optionally the
+# variables CF_PAGES_PROJECT, KOFI_URL and EXAMPLE_GARAGE_URL.
+
+name: Daily build
+
+on:
+  schedule:
+    # 00:15 UTC, then hourly until 04:15 in case gt7info publishes late.
+    # Runs that find nothing new stop before deploying.
+    - cron: '15 0-4 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Re-read every source from scratch'
+        type: boolean
+        default: false
+
+concurrency:
+  group: daily-build
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      # The sync's working files and every resized photo, carried from run to
+      # run so a normal day downloads one tarball and no photos at all.
+      - name: Restore pipeline data
+        uses: actions/cache/restore@v4
+        with:
+          path: pipeline/data
+          key: pipeline-data-${{ github.run_id }}
+          restore-keys: pipeline-data-
+
+      - run: npm ci
+
+      - name: Sync sources and lay out data and photos
+        id: data
+        run: node scripts/build-data.mjs ${{ inputs.full && '--full' || '' }}
+
+      # Saved only after a good sync. A refused one (a source was down) is
+      # thrown away, so the next run compares against the last good catalogue.
+      - name: Save pipeline data
+        if: steps.data.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: pipeline/data
+          key: pipeline-data-${{ github.run_id }}
+
+      - name: Build the page
+        if: steps.data.outputs.changed == 'true' || github.event_name != 'schedule'
+        run: npm run build
+        env:
+          VITE_KOFI_URL: ${{ vars.KOFI_URL }}
+          VITE_EXAMPLE_GARAGE_URL: ${{ vars.EXAMPLE_GARAGE_URL }}
+
+      # Creates the Pages project on the very first run; afterwards it just
+      # reports that the project exists, which is fine.
+      - name: Make sure the Pages project exists
+        if: steps.data.outputs.changed == 'true' || github.event_name != 'schedule'
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create ${{ vars.CF_PAGES_PROJECT || 'parc-ferme' }} --production-branch=main
+
+      - name: Publish to Cloudflare Pages
+        if: steps.data.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT || 'parc-ferme' }} --branch=main --commit-dirty=true

@@ -2252,16 +2252,41 @@ kbd {
   }
 }
 
-/* Owner bar: says the public copy is read-only, and is the way in. */
-.owner-bar { margin-top: 12px; font-size: 0.85em; opacity: 0.85; }
-.owner-bar input {
-  font: inherit;
-  padding: 4px 8px;
-  margin-right: 8px;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
-  border-radius: 4px;
+/* Shared garage: you are looking at someone else's cars, read-only. */
+.share-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 20px;
+  margin: 28px 0 0;
+  padding: 14px 18px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-md);
+  font-size: 15px;
 }
-.owner-error { color: var(--signal, #c0341a); }
+.share-bar p {
+  margin: 0;
+  flex: 1 1 32ch;
+}
+.share-bar .is-dim {
+  color: var(--ash);
+}
+.share-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+/* First visit: where the garage is kept, and an example to look at. */
+.hero-note {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--ash);
+}
+.hero-note .link {
+  color: var(--ash);
+}
+.foot-storage {
+  color: var(--ash);
+}
 .detail-status { font-size: 0.9em; opacity: 0.75; align-self: center; }

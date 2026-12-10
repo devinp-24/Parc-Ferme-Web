@@ -1,4 +1,4 @@
-import { useCanEdit } from '../lib/owner.js';
+import { useCanEdit } from '../lib/edit.js';
 import { formatCredits, modelName } from '@shared';
 import Instrument from './Instrument.jsx';
 
@@ -30,7 +30,7 @@ function TodayLine({ entries, onShowStock }) {
   );
 }
 
-export default function Hero({ stats, entries, onShowStock, onRollCall }) {
+export default function Hero({ stats, entries, onShowStock, onRollCall, exampleUrl }) {
   const canEdit = useCanEdit();
   const { owned, total, missing, credits, unpriced } = stats;
 
@@ -38,17 +38,29 @@ export default function Hero({ stats, entries, onShowStock, onRollCall }) {
   if (owned === 0) {
     copy = (
       <>
-        <p className="hero-line">Your garage is empty.</p>
+        <p className="hero-line">{canEdit ? 'Your garage is empty.' : 'This shared garage is empty.'}</p>
         <p className="hero-line is-dim">
           All {total} cars in Gran Turismo 7 cost {formatCredits(credits)} credits together.
         </p>
-        <p className="hero-sub">
-          GT7 can’t export your garage, so tick off the cars you own with a roll call. Each tick saves straight away.
-        </p>
         {canEdit && (
-          <button type="button" className="btn btn-primary" onClick={onRollCall}>
-            Start the roll call
-          </button>
+          <>
+            <p className="hero-sub">
+              GT7 can’t export your garage, so tick off the cars you own with a roll call. Each tick saves straight away,
+              in this browser. No account needed.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={onRollCall}>
+              Start the roll call
+            </button>
+            {exampleUrl && (
+              <p className="hero-note">
+                Or{' '}
+                <a className="link" href={exampleUrl}>
+                  look around an example garage
+                </a>{' '}
+                first.
+              </p>
+            )}
+          </>
         )}
       </>
     );
@@ -63,7 +75,7 @@ export default function Hero({ stats, entries, onShowStock, onRollCall }) {
     copy = (
       <>
         <p className="hero-line">
-          {canEdit ? 'You own' : 'Devin owns'} {owned} of the {total} cars in Gran Turismo 7.
+          {canEdit ? 'You own' : 'This garage has'} {owned} of the {total} cars in Gran Turismo 7.
         </p>
         <p className="hero-line is-dim">
           The rest cost {formatCredits(credits)} credits

@@ -22,7 +22,7 @@ export function Silhouette({ car }) {
         <path d="M104 66c14-12 32-20 52-21 18-1 34 3 50 10l18 11z" className="silhouette-glass" />
       </svg>
       {car.makerLogo ? (
-        <img className="silhouette-logo" src={logoUrl(car.makerId)} alt="" loading="lazy" />
+        <img className="silhouette-logo" src={logoUrl(car.makerId)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
       ) : (
         <span className="silhouette-maker">{car.maker}</span>
       )}

@@ -1,4 +1,4 @@
-import { useCanEdit } from '../lib/owner.js';
+import { useCanEdit } from '../lib/edit.js';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Gift, Plus, Star, X } from 'lucide-react';
@@ -375,7 +375,7 @@ export default function DetailPanel({ detail, position, hasPrev, hasNext, onStep
           >
             <div className="detail-title">
               <p className="detail-kicker">
-                {makerLogo && <img src={logoUrl(car.makerId)} alt="" className="kicker-logo" />}
+                {makerLogo && <img src={logoUrl(car.makerId)} alt="" className="kicker-logo" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
                 <span>{car.maker}</span>
                 {car.year && <span>{car.year}</span>}
                 <span>{car.countryName}</span>

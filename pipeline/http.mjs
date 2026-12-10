@@ -1,10 +1,10 @@
-// Outbound HTTP for the sync and the image proxy.
+// Outbound HTTP for the daily build: the sync and the photo pass.
 //
 // Every request identifies itself honestly, times out, and retries only the
 // failures that are worth retrying (rate limits and server errors). A 404 is
 // an answer, not a hiccup, so it is thrown immediately.
 
-const USER_AGENT = 'ParcFerme/1.0 (personal GT7 collection tracker, runs locally)';
+const USER_AGENT = 'ParcFerme/2.0 (fan-made GT7 collection tracker; one build a day; github.com/devinp-24)';
 
 export class HttpError extends Error {
   constructor(url, status) {

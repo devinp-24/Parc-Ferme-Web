@@ -41,7 +41,7 @@ function GroupHeader({ group, register, context }) {
   return (
     <header className="group-head">
       <div className="group-title">
-        {group.logoMakerId && <img className="group-logo" src={logoUrl(group.logoMakerId)} alt="" loading="lazy" />}
+        {group.logoMakerId && <img className="group-logo" src={logoUrl(group.logoMakerId)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
         <h2>{group.label}</h2>
         {group.sub && <span className="group-sub">{group.sub}</span>}
       </div>

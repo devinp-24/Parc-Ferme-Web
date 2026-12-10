@@ -159,7 +159,7 @@ export default function RollCall({ entries, makers, onPatch, onBulk, onClose }) 
               </h3>
             ) : (
               <h3 className="rc-maker-title">
-                {currentMaker?.logo && <img src={logoUrl(currentMaker.id)} alt="" />}
+                {currentMaker?.logo && <img src={logoUrl(currentMaker.id)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
                 <span>{currentMaker?.name}</span>
                 <small>
                   {makerOwned} of {makerRows.length}

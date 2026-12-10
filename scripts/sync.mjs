@@ -2,15 +2,15 @@
 // npm run sync          refresh whatever is stale (normally just today's dealerships)
 // npm run sync:full     re-read every source from scratch
 //
-// The server runs the same sync on its own (on start-up and every few hours),
-// so this is only needed when the server is not running.
+// `npm run data` runs this sync and then builds the site's files;
+// this is only the sync on its own, for poking at the sources.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createSyncer } from '../server/lib/sync/index.mjs';
+import { createSyncer } from '../pipeline/sync/index.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(here, '../server/data');
+const dataDir = path.resolve(here, '../pipeline/data');
 const full = process.argv.includes('--full');
 
 const syncer = createSyncer(dataDir);

@@ -1,4 +1,6 @@
-// Car photography and manufacturer logos, served from a local cache.
+// Car photography and manufacturer logos, resized once into a local cache.
+// The daily build copies that cache into the site, so the live page never
+// talks to the official site at all.
 //
 // The official 1920x1080 JPEGs run 120-350 KB each; a grid of 590 of them
 // would be ~100 MB. The first request for a photo at a given size downloads it
@@ -189,6 +191,36 @@ export function createImageService({ dataDir, getLogoUrl }) {
     return work;
   }
 
+  /**
+   * Every width of one photo from a single download. The static build asks for
+   * all widths at once, so the official site serves each photo exactly once;
+   * widths already on disk are skipped and cost nothing.
+   */
+  async function photoSet(carId, shot, widths = PHOTO_WIDTHS) {
+    if (!/^\d+$/.test(String(carId)) || !/^\d_\d{2}$/.test(shot)) throw new ImageError('Bad photo reference', 400);
+    const key = `car${Number(carId)}_${shot}`;
+    const fileFor = (w) => path.join(imageDir, `w${w}`, `${key}.webp`);
+    const missing = [];
+    for (const w of widths) {
+      try {
+        await fs.access(fileFor(w));
+      } catch {
+        missing.push(w);
+      }
+    }
+    if (missing.length === 0) return { downloaded: false };
+    const original = await download(key);
+    for (const w of missing) {
+      const out = await sharp(original)
+        .resize({ width: w, withoutEnlargement: true })
+        .webp({ quality: QUALITY[w] || 76, effort: 4 })
+        .toBuffer();
+      await fs.mkdir(path.dirname(fileFor(w)), { recursive: true });
+      await fs.writeFile(fileFor(w), out);
+    }
+    return { downloaded: true };
+  }
+
   async function logo(makerId) {
     if (!/^\d+$/.test(String(makerId))) throw new ImageError('Bad maker reference', 400);
     const file = path.join(imageDir, 'logos-mono', `tnr${Number(makerId)}.png`);
@@ -218,7 +250,9 @@ export function createImageService({ dataDir, getLogoUrl }) {
   }
 
   return {
+    imageDir,
     photo,
+    photoSet,
     logo,
     /** Called after a sync that re-read the official list. */
     reset() {
