@@ -2312,6 +2312,39 @@ kbd {
   cursor: pointer;
 }
 
+/* The thank-you ask after a roll call. */
+.tip-card {
+  margin: 28px 0 0;
+  padding: 20px 22px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+.tip-lead {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 600;
+  font-stretch: 108%;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.tip-body {
+  max-width: 64ch;
+  margin: 0 0 16px;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--ash);
+}
+.tip-actions .btn {
+  text-decoration: none;
+}
+.tip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+}
+
 /* Backup reminder. */
 .backup-bar {
   display: flex;
@@ -2498,6 +2531,19 @@ kbd {
     bottom: calc(8px + env(safe-area-inset-bottom));
   }
 
+  .tip-card {
+    padding: 16px;
+  }
+  .tip-lead {
+    font-size: 17px;
+  }
+  .tip-body {
+    font-size: 15px;
+  }
+  .tip-actions .btn {
+    flex: 1 1 auto;
+    height: 44px;
+  }
   .backup-bar,
   .share-bar {
     font-size: 14.5px;

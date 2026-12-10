@@ -68,7 +68,11 @@ silhouettes). `npm run data:full` re-reads every source from scratch.
    - Variables (optional):
      - `CF_PAGES_PROJECT`: the Pages project name, default `parc-ferme`
        (which becomes `parc-ferme.pages.dev` if that name is free)
-     - `KOFI_URL`: shows a "Buy me a coffee" link in the footer
+     - `KOFI_URL`: turns on the tip jar: a "Found it useful? Buy me a coffee"
+       link in the footer, and a one-time thank-you card after someone's first
+       real roll call (10+ cars). Anyone who taps it is never asked again; "Maybe
+       later" hides it for 30 days. Set your Ko-fi coffee price to $3 to match
+       the card's wording.
      - `EXAMPLE_GARAGE_URL`: a share link to an example garage, offered to
        first-time visitors
 3. **Run it.** *Actions → Daily build → Run workflow.* The first run creates the

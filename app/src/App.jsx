@@ -28,9 +28,38 @@ import { EMPTY_FILTERS, countFilters, useRotationCountdown } from './lib/view.js
 import { EditContext } from './lib/edit.js';
 import { GARAGE_KEY, downloadGarage, garageStore, needsBackupNudge, recordBackup, snoozeBackupNudge } from './lib/garage.js';
 import { clearShareFromUrl, decodeGarage, shareUrl, sharedGarage } from './lib/share.js';
+import { recordTipClick, recordTipDismiss, shouldAskForTip } from './lib/tip.js';
 
 const STORAGE_WARNING =
   'This browser is not letting the page save (private browsing, or storage is full), so changes last only until you close the tab. Export your garage to keep it.';
+
+/**
+ * The thank-you ask, shown once, right after a roll call: the moment someone
+ * has just seen the tool do the tedious part for them. The copy follows what
+ * moves people to tip: a person, not a project ("I built"); the value they
+ * just got, in their own numbers; what a tip pays for; a small amount named
+ * as plenty; and no guilt.
+ */
+function TipCard({ added, missing, onTip, onDismiss }) {
+  return (
+    <section className="tip-card" aria-label="Support Parc Fermé">
+      <p className="tip-lead">Roll call done: {plural(added, 'car')} logged.</p>
+      <p className="tip-body">
+        I'm Devin, and I built Parc Fermé on my own as a free tool for GT7 players: no ads, no account.
+        {missing > 0 ? ` If it saves you time hunting down the ${plural(missing, 'car')} you're still missing,` : ' If it saved you time,'}{' '}
+        a $3 coffee is plenty, and it helps me keep it updated with every new car and dealership rotation.
+      </p>
+      <div className="tip-actions">
+        <a className="btn btn-primary" href={KOFI_URL} target="_blank" rel="noreferrer noopener" onClick={onTip}>
+          Buy me a coffee
+        </a>
+        <button type="button" className="link quiet" onClick={onDismiss}>
+          Maybe later
+        </button>
+      </div>
+    </section>
+  );
+}
 
 /** Once a garage is worth keeping, suggest a copy. */
 function BackupBar({ owned, onShare, onExport, onSnooze }) {
@@ -150,6 +179,9 @@ export default function App() {
   const [checking, setChecking] = useState(false);
   const [backupTick, setBackupTick] = useState(0); // re-reads the reminder state
   const [ledgerTucked, setLedgerTucked] = useState(false);
+  // { added, missing } after a roll call worth thanking for, else null.
+  const [tipAsk, setTipAsk] = useState(null);
+  const rollCallStart = useRef(null);
   const canEdit = !shared;
   const garage = useMemo(() => (shared ? sharedGarage(shared.owned) : ownGarage), [shared, ownGarage]);
   const carIds = useMemo(() => new Set(catalogue ? catalogue.cars.map((c) => c.id) : []), [catalogue]);
@@ -270,6 +302,22 @@ export default function App() {
     () => canEdit && needsBackupNudge(overall.owned),
     [canEdit, overall.owned, backupTick] // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  // A roll call is the moment of value: remember where it started, and when it
+  // closes with real progress, say thanks and (once) ask for a coffee.
+  useEffect(() => {
+    if (rollCall) {
+      rollCallStart.current = overall.owned;
+      return;
+    }
+    if (rollCallStart.current === null) return;
+    const added = overall.owned - rollCallStart.current;
+    rollCallStart.current = null;
+    if (KOFI_URL && canEdit && shouldAskForTip(added)) {
+      setTipAsk({ added, missing: overall.missing });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [rollCall]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(
     () => ({
       garage: overall.owned,
@@ -466,12 +514,17 @@ export default function App() {
     update();
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
+    // Content above the grid can change height without any scrolling (a card
+    // appears, an overlay closes), so watch the page's size too.
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+    resize?.observe(document.body);
     return () => {
       cancelAnimationFrame(frame);
+      resize?.disconnect();
       window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [loadState, shared]);
+  }, [loadState, shared, rollCall]);
 
   // -------------------------------------------------------------------------
   // Keyboard: "/" searches, Escape closes, ← → step through the detail view.
@@ -560,6 +613,21 @@ export default function App() {
       />
 
       <div className="page">
+        {tipAsk && !shared && (
+          <TipCard
+            added={tipAsk.added}
+            missing={tipAsk.missing}
+            onTip={() => {
+              recordTipClick();
+              setTipAsk(null);
+              showToast('Thank you. It really does help.');
+            }}
+            onDismiss={() => {
+              recordTipDismiss();
+              setTipAsk(null);
+            }}
+          />
+        )}
         {shared && <ShareBar shared={shared} total={entries.length} onSave={adoptShared} onLeave={leaveShared} />}
         <Hero
           stats={overall}
@@ -569,7 +637,7 @@ export default function App() {
           exampleUrl={EXAMPLE_GARAGE_URL}
         />
 
-        {showBackup && (
+        {showBackup && !tipAsk && (
           <BackupBar owned={overall.owned} onShare={copyShareLink} onExport={exportGarage} onSnooze={snoozeBackup} />
         )}
 
@@ -677,7 +745,7 @@ export default function App() {
                 <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(e) => onImport(e.target.files?.[0])} />
                 {KOFI_URL && (
                   <a className="link quiet" href={KOFI_URL} target="_blank" rel="noreferrer noopener">
-                    Buy me a coffee
+                    Found it useful? Buy me a coffee
                   </a>
                 )}
               </div>
