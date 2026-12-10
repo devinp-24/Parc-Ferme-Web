@@ -28,7 +28,16 @@ import { EMPTY_FILTERS, countFilters, useRotationCountdown } from './lib/view.js
 import { EditContext } from './lib/edit.js';
 import { GARAGE_KEY, downloadGarage, garageStore, needsBackupNudge, recordBackup, snoozeBackupNudge } from './lib/garage.js';
 import { clearShareFromUrl, decodeGarage, shareUrl, sharedGarage } from './lib/share.js';
-import { recordTipClick, recordTipDismiss, shouldAskForTip } from './lib/tip.js';
+import {
+  GARAGE_MILESTONE,
+  MIN_ROLL_CALL,
+  RETURN_DAYS,
+  RETURN_DELAY_MS,
+  mayAskForTip,
+  recordTipClick,
+  recordTipDismiss,
+  recordVisitDay,
+} from './lib/tip.js';
 
 const STORAGE_WARNING =
   'This browser is not letting the page save (private browsing, or storage is full), so changes last only until you close the tab. Export your garage to keep it.';
@@ -40,14 +49,26 @@ const STORAGE_WARNING =
  * just got, in their own numbers; what a tip pays for; a small amount named
  * as plenty; and no guilt.
  */
-function TipCard({ added, missing, onTip, onDismiss }) {
+function TipCard({ ask, onTip, onDismiss }) {
+  const { reason, added, owned, missing, floating } = ask;
+  const lead =
+    reason === 'rollcall'
+      ? `Roll call done: ${plural(added, 'car')} logged.`
+      : reason === 'garage'
+        ? `That's ${plural(owned, 'car')} in your garage.`
+        : 'Back again? Glad it’s useful.';
+  const value =
+    reason === 'visit'
+      ? 'If checking the dealerships here saves you a trip through GT7’s menus,'
+      : missing > 0
+        ? `If it saves you time hunting down the ${plural(missing, 'car')} you’re still missing,`
+        : 'If it saved you time,';
   return (
-    <section className="tip-card" aria-label="Support Parc Fermé">
-      <p className="tip-lead">Roll call done: {plural(added, 'car')} logged.</p>
+    <section className={`tip-card ${floating ? 'is-floating' : ''}`} aria-label="Support Parc Fermé">
+      <p className="tip-lead">{lead}</p>
       <p className="tip-body">
-        I'm Devin, and I built Parc Fermé on my own as a free tool for GT7 players: no ads, no account.
-        {missing > 0 ? ` If it saves you time hunting down the ${plural(missing, 'car')} you're still missing,` : ' If it saved you time,'}{' '}
-        a $3 coffee is plenty, and it helps me keep it updated with every new car and dealership rotation.
+        I’m Devin, and I built Parc Fermé on my own as a free tool for GT7 players: no ads, no account. {value} a $3
+        coffee is plenty, and it helps me keep it updated with every new car and dealership rotation.
       </p>
       <div className="tip-actions">
         <a className="btn btn-primary" href={KOFI_URL} target="_blank" rel="noreferrer noopener" onClick={onTip}>
@@ -179,9 +200,11 @@ export default function App() {
   const [checking, setChecking] = useState(false);
   const [backupTick, setBackupTick] = useState(0); // re-reads the reminder state
   const [ledgerTucked, setLedgerTucked] = useState(false);
-  // { added, missing } after a roll call worth thanking for, else null.
+  // The one-time thank-you ask: { reason, added, owned, missing, floating } or null.
   const [tipAsk, setTipAsk] = useState(null);
+  const tipAsked = useRef(false); // at most one ask per visit
   const rollCallStart = useRef(null);
+  const lastOwned = useRef(null); // to notice the garage crossing the milestone
   const canEdit = !shared;
   const garage = useMemo(() => (shared ? sharedGarage(shared.owned) : ownGarage), [shared, ownGarage]);
   const carIds = useMemo(() => new Set(catalogue ? catalogue.cars.map((c) => c.id) : []), [catalogue]);
@@ -303,8 +326,17 @@ export default function App() {
     [canEdit, overall.owned, backupTick] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // A roll call is the moment of value: remember where it started, and when it
-  // closes with real progress, say thanks and (once) ask for a coffee.
+  // The thank-you ask. One card, shown once, at whichever moment of value
+  // comes first (see lib/tip.js for the reasoning).
+  const askForTip = useCallback((ask) => {
+    if (tipAsked.current || !KOFI_URL || !mayAskForTip()) return;
+    tipAsked.current = true;
+    // Near the top of the page the card sits above the hero; further down it
+    // floats at the bottom, so it is seen without yanking the page around.
+    setTipAsk({ ...ask, floating: ask.reason !== 'rollcall' && window.scrollY > 240 });
+  }, []);
+
+  // 1. A roll call that ticked a real number of cars.
   useEffect(() => {
     if (rollCall) {
       rollCallStart.current = overall.owned;
@@ -313,11 +345,51 @@ export default function App() {
     if (rollCallStart.current === null) return;
     const added = overall.owned - rollCallStart.current;
     rollCallStart.current = null;
-    if (KOFI_URL && canEdit && shouldAskForTip(added)) {
-      setTipAsk({ added, missing: overall.missing });
+    lastOwned.current = overall.owned; // a roll call speaks for itself; no milestone ask on top
+    if (canEdit && added >= MIN_ROLL_CALL) {
+      askForTip({ reason: 'rollcall', added, owned: overall.owned, missing: overall.missing });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, [rollCall]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 2. The garage reaching the milestone by any other route: the + buttons,
+  //    an import, or adopting a share link. Not on load: only a change counts.
+  useEffect(() => {
+    if (loadState !== 'ready' || shared || rollCall) return;
+    const before = lastOwned.current;
+    lastOwned.current = overall.owned;
+    if (before === null) return;
+    if (before < GARAGE_MILESTONE && overall.owned >= GARAGE_MILESTONE) {
+      askForTip({ reason: 'garage', owned: overall.owned, missing: overall.missing });
+    }
+  }, [overall.owned, loadState, shared, rollCall]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 3. A third visit on a third different day, after the visitor has had a
+  //    little while with the page. Reaches people who only check the stock.
+  useEffect(() => {
+    if (loadState !== 'ready' || shared) return undefined;
+    if (recordVisitDay() < RETURN_DAYS || !mayAskForTip()) return undefined;
+    let waiting = null;
+    const fire = () => {
+      if (document.visibilityState !== 'visible') {
+        waiting = () => {
+          if (document.visibilityState === 'visible') {
+            document.removeEventListener('visibilitychange', waiting);
+            waiting = null;
+            fire();
+          }
+        };
+        document.addEventListener('visibilitychange', waiting);
+        return;
+      }
+      askForTip({ reason: 'visit' });
+    };
+    const timer = setTimeout(fire, RETURN_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      if (waiting) document.removeEventListener('visibilitychange', waiting);
+    };
+  }, [loadState, shared]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(
     () => ({
       garage: overall.owned,
@@ -615,8 +687,7 @@ export default function App() {
       <div className="page">
         {tipAsk && !shared && (
           <TipCard
-            added={tipAsk.added}
-            missing={tipAsk.missing}
+            ask={tipAsk}
             onTip={() => {
               recordTipClick();
               setTipAsk(null);

@@ -2345,6 +2345,28 @@ kbd {
   gap: 10px 22px;
 }
 
+/* Asked further down the page, the card floats at the bottom instead. */
+.tip-card.is-floating {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 20px;
+  z-index: 55;
+  width: min(620px, calc(100vw - 32px));
+  margin: 0 auto;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
+}
+/* Toasts move to the top while the floating card holds the bottom. */
+body:has(.tip-card.is-floating) .toast {
+  top: calc(16px + env(safe-area-inset-top));
+  bottom: auto !important;
+}
+body:has(.tip-card.is-floating) .ledger {
+  transform: translateY(calc(100% + 24px));
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Backup reminder. */
 .backup-bar {
   display: flex;
@@ -2533,6 +2555,10 @@ kbd {
 
   .tip-card {
     padding: 16px;
+  }
+  .tip-card.is-floating {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: calc(100vw - 16px);
   }
   .tip-lead {
     font-size: 17px;
