@@ -71,7 +71,7 @@ function WalletField({ wallet, onWallet }) {
 
 const ORDER = ['brand', 'legend', 'used', 'dlc', 'reward', 'unknown'];
 
-export default function Ledger({ register, scope, stats, wallet, onWallet }) {
+export default function Ledger({ register, scope, stats, wallet, onWallet, tucked = false }) {
   const canEdit = useCanEdit();
   const garageMode = register === 'garage';
   const figure = garageMode ? stats.garageValue : stats.credits;
@@ -95,7 +95,7 @@ export default function Ledger({ register, scope, stats, wallet, onWallet }) {
   }
 
   return (
-    <aside className="ledger" aria-label="Totals">
+    <aside className={`ledger ${tucked ? 'is-tucked' : ''}`} aria-label="Totals" aria-hidden={tucked || undefined}>
       <div className="ledger-head">
         <span className="ledger-lead">{lead}</span>
         <span className="ledger-scope">{scope}</span>

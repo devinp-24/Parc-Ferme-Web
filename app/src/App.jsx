@@ -26,11 +26,36 @@ import Ledger from './components/Ledger.jsx';
 import { Toast } from './components/Feedback.jsx';
 import { EMPTY_FILTERS, countFilters, useRotationCountdown } from './lib/view.js';
 import { EditContext } from './lib/edit.js';
-import { GARAGE_KEY, downloadGarage, garageStore } from './lib/garage.js';
+import { GARAGE_KEY, downloadGarage, garageStore, needsBackupNudge, recordBackup, snoozeBackupNudge } from './lib/garage.js';
 import { clearShareFromUrl, decodeGarage, shareUrl, sharedGarage } from './lib/share.js';
 
 const STORAGE_WARNING =
   'This browser is not letting the page save (private browsing, or storage is full), so changes last only until you close the tab. Export your garage to keep it.';
+
+/** Once a garage is worth keeping, suggest a copy. */
+function BackupBar({ owned, onShare, onExport, onSnooze }) {
+  return (
+    <section className="backup-bar" aria-label="Back up your garage">
+      <p>
+        You have ticked {plural(owned, 'car')}.{' '}
+        <span className="is-dim">
+          They are saved only in this browser, so keep a copy in case its data is cleared.
+        </span>
+      </p>
+      <div className="backup-bar-actions">
+        <button type="button" className="link" onClick={onShare}>
+          Copy a share link
+        </button>
+        <button type="button" className="link" onClick={onExport}>
+          Export a file
+        </button>
+        <button type="button" className="link quiet" onClick={onSnooze}>
+          Not now
+        </button>
+      </div>
+    </section>
+  );
+}
 
 /** Shown instead of your own garage while a share link is open. */
 function ShareBar({ shared, total, onSave, onLeave }) {
@@ -123,6 +148,8 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [saveError, setSaveError] = useState('');
   const [checking, setChecking] = useState(false);
+  const [backupTick, setBackupTick] = useState(0); // re-reads the reminder state
+  const [ledgerTucked, setLedgerTucked] = useState(false);
   const canEdit = !shared;
   const garage = useMemo(() => (shared ? sharedGarage(shared.owned) : ownGarage), [shared, ownGarage]);
   const carIds = useMemo(() => new Set(catalogue ? catalogue.cars.map((c) => c.id) : []), [catalogue]);
@@ -238,6 +265,11 @@ export default function App() {
   );
   const entryById = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   const overall = useMemo(() => summarise(entries), [entries]);
+  // backupTick changes after a backup or "Not now", so the reminder re-checks.
+  const showBackup = useMemo(
+    () => canEdit && needsBackupNudge(overall.owned),
+    [canEdit, overall.owned, backupTick] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const counts = useMemo(
     () => ({
       garage: overall.owned,
@@ -340,15 +372,29 @@ export default function App() {
 
   const copyShareLink = useCallback(async () => {
     const url = shareUrl(catalogue.cars, ownGarage);
+    const owned = Object.values(ownGarage.cars).filter((c) => c.owned).length;
     try {
       await navigator.clipboard.writeText(url);
-      showToast('Share link copied. It shows the cars you own; nothing else.');
+      showToast('Share link copied. Keep it somewhere safe: it brings your garage back.');
     } catch {
       // Clipboard refused (an old browser, or no permission): show it instead.
       // eslint-disable-next-line no-alert
       window.prompt('Copy your share link:', url);
     }
+    recordBackup(owned);
+    setBackupTick((n) => n + 1);
   }, [catalogue, ownGarage, showToast]);
+
+  const exportGarage = useCallback(() => {
+    downloadGarage();
+    recordBackup(Object.values(ownGarage.cars).filter((c) => c.owned).length);
+    setBackupTick((n) => n + 1);
+  }, [ownGarage]);
+
+  const snoozeBackup = useCallback(() => {
+    snoozeBackupNudge();
+    setBackupTick((n) => n + 1);
+  }, []);
 
   const leaveShared = useCallback(() => {
     clearShareFromUrl();
@@ -396,6 +442,36 @@ export default function App() {
     const top = gridRef.current?.getBoundingClientRect().top;
     if (typeof top === 'number' && top < 0) gridRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
+
+  // On a phone the totals card would cover the first screen (and its button),
+  // so it waits until the grid it totals has scrolled into view. A scroll
+  // listener rather than an IntersectionObserver: a fast fling can jump the
+  // anchor from below the screen to above it without ever "intersecting".
+  useEffect(() => {
+    if (loadState !== 'ready') return undefined;
+    const phone = window.matchMedia('(max-width: 640px)');
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const anchor = gridRef.current;
+      if (!anchor || !phone.matches) {
+        setLedgerTucked(false);
+        return;
+      }
+      setLedgerTucked(anchor.getBoundingClientRect().top > window.innerHeight - 40);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [loadState, shared]);
 
   // -------------------------------------------------------------------------
   // Keyboard: "/" searches, Escape closes, ← → step through the detail view.
@@ -493,6 +569,10 @@ export default function App() {
           exampleUrl={EXAMPLE_GARAGE_URL}
         />
 
+        {showBackup && (
+          <BackupBar owned={overall.owned} onShare={copyShareLink} onExport={exportGarage} onSnooze={snoozeBackup} />
+        )}
+
         <div ref={gridRef} className="grid-anchor" />
         <Controls
           register={activeRegister}
@@ -588,7 +668,7 @@ export default function App() {
                 <button type="button" className="link quiet" onClick={copyShareLink}>
                   Copy a share link
                 </button>
-                <button type="button" className="link quiet" onClick={downloadGarage}>
+                <button type="button" className="link quiet" onClick={exportGarage}>
                   Export your garage
                 </button>
                 <button type="button" className="link quiet" onClick={() => importRef.current?.click()}>
@@ -630,6 +710,7 @@ export default function App() {
         stats={scopeStats}
         wallet={garage.wallet}
         onWallet={setWallet}
+        tucked={ledgerTucked}
       />
 
       {detail && detailEntry && (

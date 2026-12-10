@@ -97,3 +97,48 @@ export function downloadGarage() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// ---------------------------------------------------------------------------
+// Backup reminder. A garage that lives in one browser is one "clear site data"
+// away from gone, so once someone has ticked enough cars to mind, the page
+// suggests keeping a copy. It asks again only after 50 more cars, or two
+// weeks after "Not now".
+// ---------------------------------------------------------------------------
+
+const BACKUP_KEY = 'parc-ferme:backup';
+const FIRST_NUDGE_AT = 20;
+const NUDGE_AGAIN_AFTER = 50;
+const SNOOZE_DAYS = 14;
+
+function readBackup() {
+  try {
+    return JSON.parse(localStorage.getItem(BACKUP_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+function writeBackup(info) {
+  try {
+    localStorage.setItem(BACKUP_KEY, JSON.stringify(info));
+  } catch {
+    // storage refused: the reminder simply comes back next visit
+  }
+}
+
+/** Should the reminder show for a garage with `owned` cars? */
+export function needsBackupNudge(owned) {
+  if (owned < FIRST_NUDGE_AT) return false;
+  const info = readBackup();
+  if (info.snoozedUntil && Date.now() < Date.parse(info.snoozedUntil)) return false;
+  if (typeof info.ownedAtBackup === 'number' && owned - info.ownedAtBackup < NUDGE_AGAIN_AFTER) return false;
+  return true;
+}
+
+/** A share link was copied or a file exported: that counts as a backup. */
+export function recordBackup(owned) {
+  writeBackup({ ...readBackup(), backedUpAt: new Date().toISOString(), ownedAtBackup: owned, snoozedUntil: null });
+}
+
+export function snoozeBackupNudge() {
+  writeBackup({ ...readBackup(), snoozedUntil: new Date(Date.now() + SNOOZE_DAYS * 86_400_000).toISOString() });
+}

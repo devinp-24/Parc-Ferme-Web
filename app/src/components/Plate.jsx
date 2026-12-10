@@ -60,7 +60,12 @@ function Plate({ entry, register, muteMode, onOpen, onToggleOwned, onToggleShort
         </button>
       </div>}
 
-      <div className="plate-caption">
+      {/* Tapping the name or price opens the car as well; the photo stays the
+          one focusable control, so keyboard and screen-reader use is unchanged. */}
+      <div
+        className="plate-caption"
+        onClick={(e) => onOpen(entry, e.currentTarget.parentElement.querySelector('.plate-photo') || e.currentTarget)}
+      >
         <p className="plate-meta">
           <span className="plate-maker">
             {owned && <Check size={12} className="owned-tick" aria-label="Owned" />}

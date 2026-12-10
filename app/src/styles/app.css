@@ -1718,7 +1718,7 @@ kbd {
 .rc-maker {
   display: grid;
   grid-template-columns: 1fr auto;
-  row-gap: 6px;
+  gap: 6px 14px;
   width: 100%;
   padding: 9px 12px 10px;
   border-radius: 8px;
@@ -2290,3 +2290,217 @@ kbd {
   color: var(--ash);
 }
 .detail-status { font-size: 0.9em; opacity: 0.75; align-self: center; }
+
+/* ========================================================================
+   Phones. Most visitors arrive from a Reddit link on a phone, so this pass
+   fixes what a 360-430px screen does to the desktop layout.
+   ======================================================================== */
+
+/* The totals card slides away while the hero is on screen (see App.jsx), so
+   it never covers the first screen's button. */
+.ledger {
+  transition: transform 0.28s ease, opacity 0.28s ease;
+}
+.ledger.is-tucked {
+  transform: translateY(calc(100% + 24px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A plate's caption opens the car too: on a phone people tap the name. */
+.plate-caption {
+  cursor: pointer;
+}
+
+/* Backup reminder. */
+.backup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 20px;
+  margin: 0 0 32px;
+  padding: 14px 18px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-md);
+  font-size: 15px;
+}
+.backup-bar p {
+  flex: 1 1 36ch;
+  margin: 0;
+}
+.backup-bar .is-dim {
+  color: var(--ash);
+}
+.backup-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+/* No keyboard on a phone, so no "/" hint in the search box. */
+@media (hover: none) {
+  .search kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The search box may shrink, or on a 360px phone it pushed the Roll call
+     button off the side and the whole page zoomed out. */
+  .topbar-tools,
+  .topbar-tools .search {
+    min-width: 0;
+  }
+  /* Filters open as a sheet from the bottom of the screen: anchored to the
+     button they ran off the right edge whenever the button was not at the
+     left of its row. */
+  .filter-pop {
+    position: fixed;
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 70;
+    width: auto;
+    max-height: min(78vh, 640px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 18px 16px;
+    box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.7);
+  }
+  .topbar-tools .btn {
+    flex: none;
+  }
+
+  /* iOS Safari zooms the whole page into any field under 16px when it is
+     focused, and does not zoom back out. */
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* The view tabs scroll sideways; fade the edge so it is clear there is more. */
+  .views {
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  }
+
+  /* Quick actions big enough for a thumb. */
+  .quick,
+  .quick.star {
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+  }
+  .plate-quick {
+    top: 8px;
+    right: 8px;
+  }
+
+  /* Roll call: search gets its own row, so a long maker name and its
+     "0 of 3" never collide with it. */
+  .rc-pane-head {
+    gap: 10px 16px;
+    padding: 12px 16px 14px;
+  }
+  .rc-search {
+    order: -1;
+    flex: 1 0 100%;
+    width: 100%;
+    height: 42px;
+  }
+  .rc-pane-head h3 {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .rc-pane-head .rc-maker-title {
+    gap: 10px;
+    font-size: 21px;
+  }
+  .rc-maker-title span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .rc-maker-title small {
+    flex: none;
+    white-space: nowrap;
+  }
+  .rc-maker-title img {
+    height: 22px;
+  }
+  .rc-bulk {
+    flex: none;
+  }
+  .rc-maker {
+    min-width: 0;
+    padding: 9px 12px 10px;
+  }
+  .rc-maker-name {
+    white-space: nowrap;
+  }
+  /* Whole names on two lines beat "1500 Biposto Berto…". */
+  .rc-row {
+    min-height: 64px;
+  }
+  .rc-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    font-size: 15px;
+    line-height: 1.25;
+  }
+  .rc-name:has(small) {
+    -webkit-line-clamp: 3;
+  }
+  .rc-foot {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  /* Detail: the shot thumbnails sat on top of the maker line. */
+  .detail-body {
+    margin-top: -6px;
+  }
+  .hero-shots {
+    right: 10px;
+    bottom: 10px;
+    gap: 6px;
+  }
+  .hero-shot {
+    width: 50px;
+  }
+  .hero-shot.is-on {
+    outline-offset: 1px;
+  }
+  .detail-close {
+    top: 10px;
+    right: 10px;
+    background: rgba(10, 10, 10, 0.92);
+  }
+
+  /* The filter sheet and the totals card share the bottom of the screen. */
+  body:has(.filter-pop) .ledger {
+    transform: translateY(calc(100% + 24px));
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* With the totals card tucked away, toasts sit low as well. */
+  body:has(.ledger.is-tucked) .toast {
+    bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+
+  /* The totals card clears the iPhone home bar. */
+  .ledger {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .backup-bar,
+  .share-bar {
+    font-size: 14.5px;
+    padding: 12px 14px;
+  }
+}
